@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Path Capture</title>
+    <style>
+        :root {
+            --bg: #eef2f4;
+            --card: #ffffff;
+            --ink: #14232b;
+            --muted: #5b6b74;
+            --line: #d3dde2;
+            --accent: #1f5fbf;
+            --accent-ink: #ffffff;
+            --rec: #d6342c;
+            color-scheme: light;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --bg: #101a20;
+                --card: #18252d;
+                --ink: #e6eef1;
+                --muted: #93a4ad;
+                --line: #2b3b45;
+                --accent: #5b9bff;
+                --accent-ink: #08121f;
+                --rec: #ff6b61;
+                color-scheme: dark;
+            }
+        }
+
+        * {
+            box-sizing: border-box;
+        }
+
+        body {
+            margin: 0;
+            background: var(--bg);
+            color: var(--ink);
+            font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            display: flex;
+            justify-content: center;
+        }
+
+        main {
+            width: 100%;
+            max-width: 480px;
+            padding: 14px 14px 40px;
+        }
+
+        h1 {
+            font-size: 1.25rem;
+            margin: 4px 0 12px;
+            font-weight: 700;
+        }
+
+        .view {
+            position: relative;
+            background: #000;
+            border-radius: 14px;
+            overflow: hidden;
+            aspect-ratio: 3 / 4;
+        }
+
+        video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+
+        .empty {
+            position: absolute;
+            inset: 0;
+            display: grid;
+            place-items: center;
+            color: #9fb0b9;
+            padding: 24px;
+            text-align: center;
+        }
+
+        .count {
+            position: absolute;
+            left: 12px;
+            bottom: 10px;
+            font-size: 3rem;
+            font-weight: 800;
+            color: #fff;
+            text-shadow: 0 2px 8px rgba(0, 0, 0, .6);
+            line-height: 1;
+        }
+
+        .count small {
+            font-size: .9rem;
+            font-weight: 500;
+            margin-left: 6px;
+        }
+
+        .badge {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: var(--rec);
+            color: #fff;
+            font-weight: 700;
+            padding: 3px 10px;
+            border-radius: 99px;
+            font-size: .85rem;
+            display: none;
+        }
+
+        .badge.on {
+            display: block;
+        }
+
+        .countdown {
+            position: absolute;
+            inset: 0;
+            display: none;
+            place-items: center;
+            font-size: 7rem;
+            font-weight: 800;
+            color: #fff;
+            background: rgba(0, 0, 0, .45);
+        }
+
+        .countdown.on {
+            display: grid;
+        }
+
+        .strip {
+            display: flex;
+            gap: 6px;
+            margin: 10px 0;
+            min-height: 52px;
+        }
+
+        .strip img {
+            height: 52px;
+            width: 52px;
+            object-fit: cover;
+            border-radius: 8px;
+            border: 1px solid var(--line);
+        }
+
+        .status {
+            margin: 6px 0 12px;
+            color: var(--muted);
+            font-size: .95rem;
+            min-height: 1.4em;
+        }
+
+        .status.err {
+            color: var(--rec);
+        }
+
+        .panel {
+            background: var(--card);
+            border: 1px solid var(--line);
+            border-radius: 14px;
+            padding: 12px;
+            margin-bottom: 12px;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+
+        .panel .wide {
+            grid-column: 1 / -1;
+        }
+
+        label {
+            display: block;
+            font-size: .85rem;
+            color: var(--muted);
+            margin-bottom: 3px;
+        }
+
+        input,
+        select {
+            width: 100%;
+            font: inherit;
+            color: var(--ink);
+            background: var(--bg);
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            padding: 10px;
+        }
+
+        .actions {
+            display: grid;
+            gap: 10px;
+        }
+
+        button {
+            font: inherit;
+            font-weight: 700;
+            border: 0;
+            border-radius: 12px;
+            padding: 15px;
+            cursor: pointer;
+            background: var(--accent);
+            color: var(--accent-ink);
+        }
+
+        button.secondary {
+            background: var(--card);
+            color: var(--ink);
+            border: 1px solid var(--line);
+        }
+
+        button.stop {
+            background: var(--rec);
+            color: #fff;
+        }
+
+        button:disabled {
+            opacity: .45;
+            cursor: not-allowed;
+        }
+
+        button:focus-visible,
+        input:focus-visible,
+        select:focus-visible {
+            outline: 3px solid var(--accent);
+            outline-offset: 2px;
+        }
+
+        .row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+        }
+
+        .hint {
+            color: var(--muted);
+            font-size: .85rem;
+            margin-top: 14px;
+        }
+    </style>
+</head>
+
+<body>
+    <main>
+        <h1>Path Capture</h1>
+
+        <div class="view">
+            <video id="video" playsinline muted></video>
+            <div class="empty" id="empty">Camera is off. Tap “Open camera” to begin.</div>
+            <div class="badge" id="badge">Recording</div>
+            <div class="count" id="count" hidden><span id="countNum">0</span><small>frames</small></div>
+            <div class="countdown" id="countdown"></div>
+        </div>
+
+        <div class="strip" id="strip" aria-label="Last captured frames"></div>
+        <div class="status" id="status" role="status">Ready.</div>
+
+        <div class="panel">
+            <div class="wide">
+                <label for="session">Session name</label>
+                <input id="session" value="route1" autocomplete="off">
+            </div>
+            <div>
+                <label for="mode">Walk type</label>
+                <select id="mode">
+                    <option value="outbound">Outbound (training)</option>
+                    <option value="return">Return (test)</option>
+                </select>
+            </div>
+            <div>
+                <label for="cam">Camera</label>
+                <select id="cam">
+                    <option value="environment">Rear camera</option>
+                    <option value="user">Front camera</option>
+                </select>
+            </div>
+            <div>
+                <label for="interval">Capture every</label>
+                <select id="interval">
+                    <option value="1">1 second</option>
+                    <option value="2" selected>2 seconds</option>
+                    <option value="3">3 seconds</option>
+                    <option value="5">5 seconds</option>
+                </select>
+            </div>
+            <div>
+                <label for="width">Image width</label>
+                <select id="width">
+                    <option value="224">224 px</option>
+                    <option value="320" selected>320 px</option>
+                    <option value="480">480 px</option>
+                </select>
+            </div>
+            <div class="wide">
+                <label for="delay">Start delay (time to position the phone)</label>
+                <select id="delay">
+                    <option value="0">None</option>
+                    <option value="5">5 seconds</option>
+                    <option value="10" selected>10 seconds</option>
+                </select>
+            </div>
+        </div>
+
+        <div class="actions">
+            <button id="btnCam">Open camera</button>
+            <button id="btnRec" disabled>Start capture</button>
+            <div class="row">
+                <button id="btnZip" class="secondary" disabled>Download ZIP</button>
+                <button id="btnClear" class="secondary" disabled>Clear frames</button>
+            </div>
+        </div>
+
+        <p class="hint">Outbound: hold the phone so the camera points behind you. Return: point it forward. Keep the
+            same side of the path and a similar phone height both ways.</p>
+    </main>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script>
+        "use strict";
+        const $ = (id) => document.getElementById(id);
+        const video = $("video"), canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
+        const state = { stream: null, timer: null, frames: [], capturing: false, cancel: false, wake: null, thumbs: [] };
+
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        function setStatus(msg, isErr = false) { const s = $("status"); s.textContent = msg; s.classList.toggle("err", isErr); }
+        function safeName(s) { return (s.trim() || "route").replace(/[^a-zA-Z0-9_-]+/g, "_"); }
+
+        function refreshUI() {
+            const has = state.frames.length > 0;
+            $("countNum").textContent = state.frames.length;
+            $("count").hidden = !state.stream;
+            $("badge").classList.toggle("on", state.capturing);
+            $("btnRec").disabled = !state.stream;
+            $("btnRec").textContent = state.capturing ? "Stop capture" : "Start capture";
+            $("btnRec").classList.toggle("stop", state.capturing);
+            $("btnZip").disabled = !has || state.capturing;
+            $("btnClear").disabled = !has || state.capturing;
+            $("btnCam").textContent = state.stream ? "Close camera" : "Open camera";
+            $("btnCam").disabled = state.capturing;
+            $("empty").style.display = state.stream ? "none" : "grid";
+            ["session", "mode", "cam", "interval", "width", "delay"].forEach((id) => ($(id).disabled = state.capturing));
+        }
+
+        async function openCamera() {
+            try {
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error("Camera is not available. Open this page over HTTPS (GitHub Pages) and use a modern browser.");
+                }
+                state.stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: { ideal: $("cam").value }, width: { ideal: 1280 }, height: { ideal: 720 } },
+                    audio: false,
+                });
+                video.srcObject = state.stream;
+                await video.play();
+                setStatus("Camera is on. Tap “Start capture” when ready.");
+            } catch (e) {
+                state.stream = null;
+                const denied = e && e.name === "NotAllowedError";
+                setStatus(denied ? "Camera permission was denied. Allow camera access in your browser settings, then try again." : e.message, true);
+            }
+            refreshUI();
+        }
+
+        function closeCamera() {
+            if (state.stream) state.stream.getTracks().forEach((t) => t.stop());
+            state.stream = null;
+            video.srcObject = null;
+            refreshUI();
+        }
+
+        async function lockScreen() {
+            try { if ("wakeLock" in navigator) state.wake = await navigator.wakeLock.request("screen"); } catch (_) { /* optional */ }
+        }
+        function unlockScreen() { if (state.wake) { state.wake.release().catch(() => { }); state.wake = null; } }
+
+        function grab() {
+            if (!video.videoWidth) return;
+            const w = +$("width").value;
+            canvas.width = w;
+            canvas.height = Math.round((video.videoHeight * w) / video.videoWidth);
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            canvas.toBlob((blob) => {
+                if (!blob) return;
+                state.frames.push({ blob, t: Date.now() });
+                if (navigator.vibrate) navigator.vibrate(25);
+                addThumb(blob);
+                const kb = state.frames.reduce((a, f) => a + f.blob.size, 0) / 1024;
+                setStatus(`Capturing… ${state.frames.length} frames, about ${(kb / 1024).toFixed(1)} MB.`);
+                refreshUI();
+            }, "image/jpeg", 0.8);
+        }
+
+        function addThumb(blob) {
+            const img = new Image();
+            img.src = URL.createObjectURL(blob);
+            $("strip").appendChild(img);
+            state.thumbs.push(img);
+            while (state.thumbs.length > 6) { const old = state.thumbs.shift(); URL.revokeObjectURL(old.src); old.remove(); }
+        }
+
+        async function startCapture() {
+            state.cancel = false;
+            state.capturing = true;
+            refreshUI();
+            let d = +$("delay").value;
+            const cd = $("countdown");
+            while (d > 0 && !state.cancel) {
+                cd.textContent = d; cd.classList.add("on");
+                setStatus("Get into position…");
+                await sleep(1000); d--;
+            }
+            cd.classList.remove("on");
+            if (state.cancel) { state.capturing = false; setStatus("Cancelled."); refreshUI(); return; }
+            await lockScreen();
+            grab();
+            state.timer = setInterval(grab, +$("interval").value * 1000);
+        }
+
+        function stopCapture() {
+            state.cancel = true;
+            clearInterval(state.timer); state.timer = null;
+            unlockScreen();
+            state.capturing = false;
+            setStatus(`Stopped. ${state.frames.length} frames ready. Tap “Download ZIP” to save them.`);
+            refreshUI();
+        }
+
+        async function downloadZip() {
+            if (typeof JSZip === "undefined") { setStatus("ZIP library failed to load. Check your internet connection and reload.", true); return; }
+            setStatus("Building ZIP…");
+            const name = safeName($("session").value), mode = $("mode").value;
+            const zip = new JSZip();
+            let csv = "filename,timestamp_ms,mode,session\n";
+            state.frames.forEach((f, i) => {
+                const fn = `${name}_${mode}_${String(i).padStart(5, "0")}.jpg`;
+                zip.file(fn, f.blob);
+                csv += `${fn},${f.t},${mode},${name}\n`;
+            });
+            zip.file("manifest.csv", csv);
+            const blob = await zip.generateAsync({ type: "blob" });
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = `${name}_${mode}.zip`;
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+            setStatus(`Saved ${name}_${mode}.zip with ${state.frames.length} frames.`);
+        }
+
+        function clearFrames() {
+            if (!confirm("Delete all captured frames from this page?")) return;
+            state.frames = [];
+            state.thumbs.forEach((t) => { URL.revokeObjectURL(t.src); t.remove(); });
+            state.thumbs = [];
+            setStatus("Frames cleared.");
+            refreshUI();
+        }
+
+        $("btnCam").addEventListener("click", () => (state.stream ? closeCamera() : openCamera()));
+        $("btnRec").addEventListener("click", () => (state.capturing ? stopCapture() : startCapture()));
+        $("btnZip").addEventListener("click", downloadZip);
+        $("btnClear").addEventListener("click", clearFrames);
+        document.addEventListener("visibilitychange", () => { if (!document.hidden && state.capturing) lockScreen(); });
+        window.addEventListener("beforeunload", (e) => { if (state.frames.length) { e.preventDefault(); e.returnValue = ""; } });
+        refreshUI();
+    </script>
+</body>
+
+</html>
