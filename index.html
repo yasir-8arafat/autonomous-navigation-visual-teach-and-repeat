@@ -240,6 +240,41 @@
             font-size: .85rem;
             margin-top: 14px;
         }
+
+        .signal {
+            border-radius: 14px;
+            padding: 14px;
+            margin: 10px 0 0;
+            text-align: center;
+            font-weight: 800;
+            font-size: 1.6rem;
+            background: var(--card);
+            border: 2px solid var(--line);
+            color: var(--muted);
+        }
+
+        .signal small {
+            display: block;
+            font-weight: 500;
+            font-size: .85rem;
+            margin-top: 2px;
+        }
+
+        .signal.green {
+            background: #1f9d55;
+            border-color: #1f9d55;
+            color: #fff;
+        }
+
+        .signal.red {
+            background: #d6342c;
+            border-color: #d6342c;
+            color: #fff;
+        }
+
+        .signal[hidden] {
+            display: none;
+        }
     </style>
 </head>
 
@@ -255,6 +290,8 @@
             <div class="countdown" id="countdown"></div>
         </div>
 
+        <div class="signal" id="signal" hidden><span id="signalText">Waiting for model</span><small
+                id="signalNote">Frames are uploaded. Run the Colab loop to get results.</small></div>
         <div class="strip" id="strip" aria-label="Last captured frames"></div>
         <div class="status" id="status" role="status">Ready.</div>
 
@@ -314,7 +351,8 @@
         </div>
 
         <p class="hint">Outbound: hold the phone so the camera points behind you. Return: point it forward. Keep the
-            same side of the path and a similar phone height both ways.</p>
+            same side of the path and a similar phone height both ways. In Return mode, every frame is also uploaded to
+            Supabase.</p>
     </main>
 
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -322,7 +360,51 @@
         "use strict";
         const $ = (id) => document.getElementById(id);
         const video = $("video"), canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
-        const state = { stream: null, timer: null, frames: [], capturing: false, cancel: false, wake: null, thumbs: [] };
+        // ---- Supabase settings: paste your Project URL below. The publishable key is safe to keep here. ----
+        const SUPABASE_URL = "https://knwraedvlwpwbfukefld.supabase.co"; // example: https://abcdxyz.supabase.co
+        const SUPABASE_KEY = "sb_publishable_2aVfv8aUO0EQGNshQicgBQ_O6kuWyJW";
+        const BUCKET = "frames";
+        const cloudReady = () => SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("PASTE");
+        const hdr = (extra = {}) => ({ apikey: SUPABASE_KEY, ...extra });
+
+        const state = {
+            stream: null, timer: null, frames: [], capturing: false, cancel: false, wake: null, thumbs: [],
+            upload: false, session: null, seq: 0, sent: 0, failed: 0, poll: null, pollUntil: 0
+        };
+
+        async function uploadFrame(blob, seq) {
+            const path = `${state.session}/${String(seq).padStart(5, "0")}.jpg`;
+            const up = await fetch(`${SUPABASE_URL}/storage/v1/object/${BUCKET}/${path}`, {
+                method: "POST", headers: hdr({ "Content-Type": "image/jpeg" }), body: blob,
+            });
+            if (!up.ok) throw new Error(`Image upload failed (${up.status}): ${await up.text()}`);
+            const row = await fetch(`${SUPABASE_URL}/rest/v1/frames`, {
+                method: "POST", headers: hdr({ "Content-Type": "application/json", Prefer: "return=minimal" }),
+                body: JSON.stringify({ session: state.session, seq, path }),
+            });
+            if (!row.ok) throw new Error(`Database insert failed (${row.status}): ${await row.text()}`);
+        }
+
+        async function pollResults() {
+            if (!state.session) return;
+            try {
+                const url = `${SUPABASE_URL}/rest/v1/frames?session=eq.${encodeURIComponent(state.session)}&signal=not.is.null&select=seq,signal,score&order=seq.desc&limit=3`;
+                const r = await fetch(url, { headers: hdr() });
+                if (!r.ok) throw new Error(`Reading results failed (${r.status})`);
+                showSignal(await r.json());
+            } catch (e) { $("signalNote").textContent = e.message; }
+            if (!state.capturing && Date.now() > state.pollUntil) { clearInterval(state.poll); state.poll = null; }
+        }
+
+        function showSignal(rows) {
+            const box = $("signal");
+            if (!rows.length) { box.className = "signal"; $("signalText").textContent = "Waiting for model"; return; }
+            const greens = rows.filter((x) => x.signal === "green").length;
+            const ok = greens * 2 > rows.length; // majority of the latest results
+            box.className = "signal " + (ok ? "green" : "red");
+            $("signalText").textContent = ok ? "On route" : "Off route";
+            $("signalNote").textContent = `Frame ${rows[0].seq}, score ${Number(rows[0].score).toFixed(2)} (smoothed over ${rows.length})`;
+        }
 
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         function setStatus(msg, isErr = false) { const s = $("status"); s.textContent = msg; s.classList.toggle("err", isErr); }
@@ -333,6 +415,7 @@
             $("countNum").textContent = state.frames.length;
             $("count").hidden = !state.stream;
             $("badge").classList.toggle("on", state.capturing);
+            $("signal").hidden = $("mode").value !== "return";
             $("btnRec").disabled = !state.stream;
             $("btnRec").textContent = state.capturing ? "Stop capture" : "Start capture";
             $("btnRec").classList.toggle("stop", state.capturing);
@@ -384,11 +467,16 @@
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
             canvas.toBlob((blob) => {
                 if (!blob) return;
+                const seq = state.seq++;
                 state.frames.push({ blob, t: Date.now() });
+                if (state.upload) {
+                    uploadFrame(blob, seq).then(() => { state.sent++; }).catch((e) => { state.failed++; setStatus(e.message, true); });
+                }
                 if (navigator.vibrate) navigator.vibrate(25);
                 addThumb(blob);
                 const kb = state.frames.reduce((a, f) => a + f.blob.size, 0) / 1024;
-                setStatus(`Capturing… ${state.frames.length} frames, about ${(kb / 1024).toFixed(1)} MB.`);
+                const cloud = state.upload ? ` Uploaded ${state.sent}, failed ${state.failed}.` : "";
+                setStatus(`Capturing… ${state.frames.length} frames, about ${(kb / 1024).toFixed(1)} MB.${cloud}`);
                 refreshUI();
             }, "image/jpeg", 0.8);
         }
@@ -402,6 +490,8 @@
         }
 
         async function startCapture() {
+            state.upload = $("mode").value === "return";
+            if (state.upload && !cloudReady()) { setStatus("Paste your Supabase Project URL at the top of the script in index.html first.", true); return; }
             state.cancel = false;
             state.capturing = true;
             refreshUI();
@@ -415,6 +505,14 @@
             cd.classList.remove("on");
             if (state.cancel) { state.capturing = false; setStatus("Cancelled."); refreshUI(); return; }
             await lockScreen();
+            state.seq = 0;
+            if (state.upload) {
+                state.session = `${safeName($("session").value)}_${Date.now().toString(36)}`;
+                state.sent = 0; state.failed = 0; state.pollUntil = Infinity;
+                showSignal([]);
+                clearInterval(state.poll);
+                state.poll = setInterval(pollResults, 1500);
+            }
             grab();
             state.timer = setInterval(grab, +$("interval").value * 1000);
         }
@@ -424,7 +522,8 @@
             clearInterval(state.timer); state.timer = null;
             unlockScreen();
             state.capturing = false;
-            setStatus(`Stopped. ${state.frames.length} frames ready. Tap “Download ZIP” to save them.`);
+            state.pollUntil = Date.now() + 120000;
+            setStatus(`Stopped. ${state.frames.length} frames ready${state.upload ? `, ${state.sent} uploaded` : ". Tap “Download ZIP” to save them"}.`);
             refreshUI();
         }
 
@@ -464,6 +563,7 @@
         $("btnClear").addEventListener("click", clearFrames);
         document.addEventListener("visibilitychange", () => { if (!document.hidden && state.capturing) lockScreen(); });
         window.addEventListener("beforeunload", (e) => { if (state.frames.length) { e.preventDefault(); e.returnValue = ""; } });
+        $("mode").addEventListener("change", refreshUI);
         refreshUI();
     </script>
 </body>
