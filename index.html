@@ -398,12 +398,12 @@
 
         function showSignal(rows) {
             const box = $("signal");
-            if (!rows.length) { box.className = "signal"; $("signalText").textContent = "Waiting for model"; return; }
+            if (!rows.length) { box.className = "signal"; $("signalText").textContent = "Waiting for model"; $("signalNote").textContent = `Session: ${state.session}`; return; }
             const greens = rows.filter((x) => x.signal === "green").length;
             const ok = greens * 2 > rows.length; // majority of the latest results
             box.className = "signal " + (ok ? "green" : "red");
             $("signalText").textContent = ok ? "On route" : "Off route";
-            $("signalNote").textContent = `Frame ${rows[0].seq}, score ${Number(rows[0].score).toFixed(2)} (smoothed over ${rows.length})`;
+            $("signalNote").textContent = `Session ${state.session}. Frame ${rows[0].seq}, score ${Number(rows[0].score).toFixed(2)} (smoothed over ${rows.length})`;
         }
 
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -522,7 +522,7 @@
             clearInterval(state.timer); state.timer = null;
             unlockScreen();
             state.capturing = false;
-            state.pollUntil = Date.now() + 120000;
+            state.pollUntil = Date.now() + 600000;
             setStatus(`Stopped. ${state.frames.length} frames ready${state.upload ? `, ${state.sent} uploaded` : ". Tap “Download ZIP” to save them"}.`);
             refreshUI();
         }
